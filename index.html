@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FabCheck — check a fabricated microstrip patch against its design</title>
+<meta name="description" content="Measure a rectangular microstrip patch antenna from a photo, compare it with the design, and estimate the resonant frequency shift. Runs entirely on your device.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap head-row">
+    <div>
+      <h1>FabCheck</h1>
+      <p class="sub">Check a fabricated rectangular patch against its design — from one top-down photo.</p>
+    </div>
+    <p class="privacy">🔒 Photos stay on your device.<br>No upload, no account, no backend.</p>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <p class="estimate-banner" role="note">
+    Every frequency here is an <strong>estimate</strong> from the standard transmission-line
+    equations. It is not a replacement for EM simulation (e.g. HFSS/CST) or a VNA measurement.
+  </p>
+
+  <!-- ============ 1 · DESIGN ============ -->
+  <section class="card" aria-labelledby="h-design">
+    <h2 id="h-design"><span class="step">1</span> Design</h2>
+    <div class="grid">
+      <label>Target frequency (GHz)
+        <input id="in-freq" type="number" inputmode="decimal" step="0.001" min="0.01" value="2.4">
+      </label>
+      <label>Dielectric constant <span class="nowrap">ε<sub>r</sub></span>
+        <input id="in-er" type="number" inputmode="decimal" step="0.01" min="1" value="4.4">
+      </label>
+      <label>Substrate height h (mm)
+        <input id="in-h" type="number" inputmode="decimal" step="0.01" min="0.01" value="1.6">
+      </label>
+      <label><span class="nowrap">ε<sub>r</sub></span> tolerance ± (%)
+        <input id="in-erTol" type="number" inputmode="decimal" step="0.5" min="0" value="5">
+      </label>
+      <label>Designed patch length L (mm)
+        <input id="in-Ldes" type="number" inputmode="decimal" step="0.01" min="0.01" value="29.42">
+      </label>
+      <label>Designed patch width W (mm)
+        <input id="in-Wdes" type="number" inputmode="decimal" step="0.01" min="0.01" value="38.01">
+      </label>
+    </div>
+    <div class="row">
+      <button id="btn-recalc" type="button" class="btn secondary">Use calculated L / W</button>
+      <span id="des-dirty" class="hint" hidden>L / W edited by you — not auto-updated.</span>
+    </div>
+    <p id="design-error" class="error" role="alert" hidden></p>
+    <dl class="facts" id="calc-facts">
+      <div><dt>Calculated width W</dt><dd id="calc-W">—</dd></div>
+      <div><dt>Calculated length L</dt><dd id="calc-L">—</dd></div>
+      <div><dt>Effective ε<sub>eff</sub></dt><dd id="calc-ee">—</dd></div>
+      <div><dt>Fringing extension ΔL (each end)</dt><dd id="calc-dL">—</dd></div>
+      <div><dt>Est. f from designed L/W</dt><dd id="calc-fdes">—</dd></div>
+    </dl>
+    <p class="fine">Worked example loaded by default: 2.40&nbsp;GHz, ε<sub>r</sub>=4.4, h=1.6&nbsp;mm → W≈38.0&nbsp;mm, L≈29.4&nbsp;mm (the classic FR-4 patch).</p>
+  </section>
+
+  <!-- ============ 2 · PHOTO ============ -->
+  <section class="card" aria-labelledby="h-photo">
+    <h2 id="h-photo"><span class="step">2</span> Photo measurement</h2>
+    <p class="how">
+      Take a top-down photo of the board with a <strong>reference square of known size</strong> lying on the
+      same flat surface (a printed 10&nbsp;mm square, a coin of known diameter marked as a square, gauge block…). FabCheck uses
+      its four corners to undo perspective tilt and set the mm scale — without it, no measurement is made.
+    </p>
+    <div class="grid">
+      <label>Reference square side (mm)
+        <input id="in-refSide" type="number" inputmode="decimal" step="0.1" min="0.1" value="10">
+      </label>
+      <label>Assumed dimension error ± (mm)
+        <input id="in-measErr" type="number" inputmode="decimal" step="0.05" min="0.01" value="0.2">
+        <span class="fine">Used for the frequency uncertainty below.</span>
+      </label>
+    </div>
+
+    <div id="dropzone" class="dropzone" tabindex="0">
+      <p><strong>Drop a photo here, tap to choose, or</strong></p>
+      <input id="in-file" type="file" accept="image/*">
+      <button id="btn-demo" type="button" class="btn secondary">Try the synthetic demo board</button>
+      <p class="fine">Straight-on, sharp, evenly lit photos work best. Include both the reference square and the patch.</p>
+    </div>
+
+    <div id="stage-wrap" hidden>
+      <div id="stage" class="stage">
+        <canvas id="base" aria-label="Board photo"></canvas>
+        <canvas id="overlay" aria-label="Corner markers. Drag the dots to correct them."></canvas>
+      </div>
+      <p id="sharpness" class="fine" role="status"></p>
+      <div class="row wrap-row">
+        <button id="btn-find-ref" type="button" class="btn">Find reference square</button>
+        <button id="btn-tap-ref" type="button" class="btn secondary">Tap its 4 corners</button>
+        <button id="btn-find-patch" type="button" class="btn">Find patch</button>
+        <button id="btn-tap-patch" type="button" class="btn secondary">Tap patch corners</button>
+        <button id="btn-clear" type="button" class="btn ghost">Clear corners</button>
+        <button id="btn-swap" type="button" class="btn ghost">Swap L ↔ W</button>
+      </div>
+      <p id="stage-msg" class="hint" role="status">Corners are draggable — drag any dot to correct it.</p>
+    </div>
+    <p id="photo-error" class="error" role="alert" hidden></p>
+  </section>
+
+  <!-- ============ 3 · RESULTS ============ -->
+  <section class="card" aria-labelledby="h-results">
+    <h2 id="h-results"><span class="step">3</span> Measured vs designed</h2>
+    <div class="table-scroll">
+      <table id="dim-table">
+        <thead><tr><th>Dimension</th><th>Designed</th><th>Measured (photo)</th><th>Error</th><th>Error %</th></tr></thead>
+        <tbody>
+          <tr><td>Length L</td><td id="r-Ldes">—</td><td id="r-Lmeas">—</td><td id="r-Lerr">—</td><td id="r-Lpct">—</td></tr>
+          <tr><td>Width&nbsp; W</td><td id="r-Wdes">—</td><td id="r-Wmeas">—</td><td id="r-Werr">—</td><td id="r-Wpct">—</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p id="no-meas" class="hint">No photo measurement yet — a measurement needs the reference square <em>and</em> the patch corners. FabCheck will not guess one.</p>
+    <p id="raw-sides" class="fine" hidden></p>
+
+    <dl class="facts">
+      <div><dt>Target frequency</dt><dd id="f-target">—</dd></div>
+      <div><dt>Estimate from designed dims</dt><dd id="f-designed">—</dd></div>
+      <div><dt>Estimate from measured dims</dt><dd id="f-measured">—</dd></div>
+      <div><dt>Shift caused by fabrication</dt><dd id="f-shift">—</dd></div>
+    </dl>
+
+    <h3>Frequency uncertainty (estimates)</h3>
+    <dl class="facts">
+      <div><dt>From dimension error <span id="u-measErr">(±0.2 mm)</span></dt><dd id="u-meas">—</dd></div>
+      <div><dt>From ε<sub>r</sub> tolerance <span id="u-erTol">(±5%)</span></dt><dd id="u-er">—</dd></div>
+      <div><dt>Worst-case range</dt><dd id="u-worst">—</dd></div>
+    </dl>
+
+    <div id="correction" class="correction" hidden>
+      <h3>Suggested correction</h3>
+      <p id="correction-text"></p>
+      <p class="fine">For the next fabrication: uses your measured width and the ε<sub>r</sub> above. A VNA check (step 4) makes this much more trustworthy.</p>
+    </div>
+  </section>
+
+  <!-- ============ 4 · CALIBRATE & VALIDATE ============ -->
+  <section class="card" aria-labelledby="h-cal">
+    <h2 id="h-cal"><span class="step">4</span> Calibrate with a VNA · validate with calipers</h2>
+
+    <h3>Optional — VNA calibration</h3>
+    <p class="how">Enter the resonant frequency a VNA actually measured on this patch. FabCheck solves for the
+      <strong>effective substrate ε<sub>r</sub></strong> that makes the model reproduce it, and can reuse that ε<sub>r</sub> for the next design.
+      Uses the photo-measured dimensions (or caliper ones, if given and no photo measurement).</p>
+    <div class="grid">
+      <label>Measured resonant frequency (GHz)
+        <input id="in-vna" type="number" inputmode="decimal" step="0.001" min="0.01" placeholder="e.g. 2.35">
+      </label>
+    </div>
+    <div class="row">
+      <button id="btn-calibrate" type="button" class="btn">Calculate effective ε<sub>r</sub></button>
+      <span id="cal-result" class="hint" role="status">—</span>
+    </div>
+    <div id="cal-saved" class="saved" hidden>
+      <span id="cal-saved-text"></span>
+      <button id="btn-apply-cal" type="button" class="btn secondary small">Use for next design</button>
+      <button id="btn-clear-cal" type="button" class="btn ghost small">Clear saved</button>
+    </div>
+    <p id="cal-error" class="error" role="alert" hidden></p>
+
+    <h3>Optional — caliper validation</h3>
+    <div class="grid">
+      <label>Caliper length L (mm)<input id="in-calL" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="—"></label>
+      <label>Caliper width W (mm)<input id="in-calW" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="—"></label>
+    </div>
+    <dl class="facts" id="caliper-facts" hidden>
+      <div><dt>Photo − caliper, L</dt><dd id="v-L">—</dd></div>
+      <div><dt>Photo − caliper, W</dt><dd id="v-W">—</dd></div>
+      <div><dt>Mean |error|</dt><dd id="v-mean">—</dd></div>
+    </dl>
+    <p id="caliper-hint" class="fine">Enter caliper readings to see how far the photo measurement is from them.</p>
+  </section>
+
+  <details class="card method">
+    <summary>How it works &amp; limitations</summary>
+    <ul>
+      <li><strong>Equations</strong> (transmission-line model): W = c/2f·√(2/(ε<sub>r</sub>+1)); ε<sub>eff</sub> from W/h;
+        fringing ΔL per end; L = L<sub>eff</sub> − 2ΔL. Verified against the hand-computed 2.40 GHz / FR-4 example
+        (38.0 × 29.4 mm) in <code>tests/antenna.test.js</code>.</li>
+      <li><strong>Perspective:</strong> the reference square's image corners are mapped to a true square of the entered
+        size (homography); patch corners are mapped through the same transform, so a slightly tilted photo still measures correctly.</li>
+      <li><strong>Uncertainty:</strong> dimension error and ε<sub>r</sub> tolerance are propagated by re-running the exact equations at the extremes.</li>
+      <li><strong>Limits:</strong> rectangular patches on a plain substrate only; no slots, no finite-ground or feed effects;
+        the model degrades for very thick substrates (h ≳ W/10 is fine) and says nothing about bandwidth or efficiency.
+        Treat every number as an estimate to be confirmed by simulation or VNA.</li>
+      <li><strong>Photo tips:</strong> lens parallel to the board, reference square flat on the same surface and near the patch,
+        sharp focus, diffuse light (no hard shadows), copper filling the frame. If FabCheck can't find the reference square it will say so — tap the corners manually.</li>
+    </ul>
+  </details>
+
+  <footer class="fine wrap-foot">
+    FabCheck v1 — rectangular patches only. Pure HTML/CSS/JS + OpenCV.js; works offline once loaded (except the OpenCV CDN), on GitHub Pages, with no data leaving the device.
+  </footer>
+</main>
+
+<script src="antenna.js"></script>
+<script src="detect.js"></script>
+<script src="app.js"></script>
+<script async src="https://docs.opencv.org/4.8.0/opencv.js"></script>
+</body>
+</html>
